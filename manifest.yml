@@ -1,4 +1,11 @@
 modules:
+  confluence:globalPage:
+    - key: circuit-tutor-global
+      resource: main
+      resolver:
+        function: resolver
+      title: Circuit Tutor
+      route: circuit-tutor
   macro:
     - key: circuit-tutor-hello-world
       resource: main
@@ -18,3 +25,7 @@ app:
     memoryMB: 256
     architecture: arm64
   id: ari:cloud:ecosystem::app/f4df49e1-45dd-4ebe-940d-bb135b546e0a
+
+permissions:
+  scopes:
+    - storage:app
