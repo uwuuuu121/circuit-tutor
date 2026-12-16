@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke } from '@forge/bridge';
 
-// Circuit Tutor V4.5 — self-contained Forge Custom UI front end.
+// Circuit Tutor V4.7 — self-contained Forge Custom UI front end.
 // Circuit calculations stay local. Completed practice summaries are saved via Forge KVS.
 const C = { ink: '#172b4d', muted: '#52627a', blue: '#1559b7', pale: '#edf4ff', line: '#d5deeb', green: '#176b46', red: '#ae332c', gold: '#9a570c', paper: '#ffffff' };
 const card = { background: C.paper, border: `1px solid ${C.line}`, borderRadius: 12, padding: 16, minWidth: 0, boxSizing: 'border-box' };
@@ -21,6 +21,15 @@ const signed = k => k==='v' || k==='j';
 // Text inputs preserve intermediate drafts such as '-' and '1.' while editing.
 const validNumber = value => /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(String(value ?? '').trim()) && Number.isFinite(Number(value));
 const isEquivalent = l => l==='thevenin' || l==='norton';
+// Practice answers use three decimal places, rounding half away from zero.
+const answerDecimals = 3;
+const answerScale = 10 ** answerDecimals;
+const roundedAnswer = n => {
+  const scaled = Math.abs(n) * answerScale;
+  return Math.sign(n) * Math.round(scaled + Number.EPSILON * scaled) / answerScale;
+};
+const answerDisplay = n => (roundedAnswer(n) || 0).toFixed(answerDecimals);
+const matchesAnswer = (input, expected) => validNumber(input) && roundedAnswer(Number(input)) === roundedAnswer(expected);
 const fmt = n => Number.isFinite(n) ? String(Number(n.toFixed(3))) : '—';
 const term = n => n < 0 ? `(${fmt(n)})` : fmt(n);
 const rand = (lo, hi) => Math.floor(Math.random() * (hi - lo + 1)) + lo;
@@ -143,6 +152,7 @@ function stepsFor(lesson, s) {
 // Keep the original question logic; render the same KCL choices as stacked fractions.
 function PracticeOption({ lesson, stage, s, index, fallback }) {
   if (lesson !== 'nodal' || stage !== 0) return fallback;
+  if (index === 3) return <Equation><Fraction top={`V₁ − ${term(s.v)}`} bottom={fmt(s.a)}/><span>−</span><Fraction top="V₁" bottom={fmt(s.b)}/><span>= 0</span></Equation>;
   const numerator = index === 0 ? `${term(s.v)} − V₁` : index === 1 ? `V₁ − ${term(s.v)}` : 'V₁';
   return <Equation><Fraction top={numerator} bottom={fmt(s.a)}/><span>+</span><Fraction top="V₁" bottom={fmt(s.b)}/><span>= 0</span></Equation>;
 }
@@ -193,7 +203,7 @@ function makeProblem(lesson) {
 function questionFor(lesson, s, stage) {
   if (lesson!=='nodal' && lesson!=='mesh') return advancedQuestion(lesson,s,stage);
   if (lesson === 'nodal') {
-    if (stage === 0) return { prompt: 'Which KCL equation is correct if both currents are assumed to leave V₁?', options: [`(${term(s.v)} − V₁)/${fmt(s.a)} + V₁/${fmt(s.b)} = 0`, `(V₁ − ${term(s.v)})/${fmt(s.a)} + V₁/${fmt(s.b)} = 0`, `V₁/${fmt(s.a)} + V₁/${fmt(s.b)} = 0`], correct: 1, hint: 'Current from a node through a resistor is (starting voltage − ending voltage)/R. The other side of R₁ is Vs.', why: 'Both terms must start at V₁ when both currents are assumed to leave it.' };
+    if (stage === 0) return { prompt: 'Which KCL equation is correct if both currents are assumed to leave V₁?', options: [`(${term(s.v)} − V₁)/${fmt(s.a)} + V₁/${fmt(s.b)} = 0`, `(V₁ − ${term(s.v)})/${fmt(s.a)} + V₁/${fmt(s.b)} = 0`, `V₁/${fmt(s.a)} + V₁/${fmt(s.b)} = 0`, `(V₁ − ${term(s.v)})/${fmt(s.a)} − V₁/${fmt(s.b)} = 0`], correct: 1, hint: 'Current from a node through a resistor is (starting voltage − ending voltage)/R. The other side of R₁ is Vs.', why: 'Both terms must start at V₁ when both currents are assumed to leave it.' };
     if (stage === 1) return { prompt: 'Find the node voltage V₁.', fields: [{ label:'V₁ (V)', value:s.vn }], hint: 'Multiply the KCL equation by R₁R₂, then isolate V₁.', why: 'V₁ = Vs × R₂ / (R₁ + R₂).' };
     return { prompt: 'Find the current flowing from V₁ toward ground through R₂.', fields:[{label:'Iout (A)',value:s.iOut}], hint: 'Ground is 0 V. Use the voltage difference across R₂.', why: 'Iout = (V₁ − 0)/R₂. It equals the incoming branch current.' };
   }
@@ -227,8 +237,8 @@ function PracticeExplanation({ lesson, stage, s, q }) {
     if(stage===2) lines=[eq(`Ishared = I₁ − I₂ = ${fmt(s.j)} A`)];
   } else if(isEquivalent(lesson)) {
     const th=lesson==='thevenin', rl=fmt(s.rl), symbol=th?'Rₜₕ':'Rₙ';
-    if(stage===0) lines=th?[<F before="Vₜₕ =" top="Vₛ × R₂" bottom="R₁ + R₂"/>,<F before="Vₜₕ =" top={`${v} × ${b}`} bottom={`${a} + ${b}`} after={`≈ ${fmt(s.vt)} V`}/>]:[<F before="Iₙ =" top="Vₛ" bottom="R₁"/>,<F before="Iₙ =" top={v} bottom={a} after={`≈ ${fmt(s.isc)} A`}/>];
-    if(stage===1) lines=[<F before={`${symbol} =`} top="R₁ × R₂" bottom="R₁ + R₂"/>,<F before={`${symbol} =`} top={`${a} × ${b}`} bottom={`${a} + ${b}`} after={`≈ ${fmt(s.rt)} Ω`}/>];
+    if(stage===1) lines=th?[<F before="Vₜₕ =" top="Vₛ × R₂" bottom="R₁ + R₂"/>,<F before="Vₜₕ =" top={`${v} × ${b}`} bottom={`${a} + ${b}`} after={`≈ ${fmt(s.vt)} V`}/>]:[<F before="Iₙ =" top="Vₛ" bottom="R₁"/>,<F before="Iₙ =" top={v} bottom={a} after={`≈ ${fmt(s.isc)} A`}/>];
+    if(stage===1) lines=[...lines,<F before={`${symbol} =`} top="R₁ × R₂" bottom="R₁ + R₂"/>,<F before={`${symbol} =`} top={`${a} × ${b}`} bottom={`${a} + ${b}`} after={`≈ ${fmt(s.rt)} Ω`}/>];
     if(stage===2) lines=[th?<F before="Iₗ =" top="Vₜₕ" bottom="Rₜₕ + RL"/>:<F before="Iₗ =" top="Iₙ × Rₙ" bottom="Rₙ + RL"/>,th?<F before="Iₗ ≈" top={term(s.vt)} bottom={`${fmt(s.rt)} + ${rl}`} after={`≈ ${fmt(s.il)} A`}/>:<F before="Iₗ ≈" top={`${term(s.isc)} × ${fmt(s.rt)}`} bottom={`${fmt(s.rt)} + ${rl}`} after={`≈ ${fmt(s.il)} A`}/>,eq(`Vₗ = Iₗ × RL ≈ ${term(s.il)} × ${rl} ≈ ${fmt(s.vl)} V`)];
   }
   return <div style={{marginTop:8,lineHeight:1.5}}>
@@ -268,7 +278,7 @@ function Practice({ lesson, onComplete, onDashboard }) {
   const resetAnswer = () => { tried.current=false; setChoice(-1); setAnswers({}); setHint(false); setStatus(''); };
   function check() {
     if (!filled || locked) return;
-    const ok = q.options ? choice === q.correct : q.fields.every((f,i) => Math.abs(Number(answers[i])-f.value) <= .01 + 1e-9);
+    const ok = q.options ? choice === q.correct : q.fields.every((f,i) => matchesAnswer(answers[i], f.value));
     setStatus(ok ? 'correct' : 'incorrect');
     if (ok) {
       setIndependent(n=>n+1);
@@ -317,15 +327,16 @@ function Practice({ lesson, onComplete, onDashboard }) {
       </section> : <>
         <div style={{display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap',fontSize:13,color:C.muted}}><span>QUESTION {stage+1} / 3</span><span>Solved so far: {percent(independent,3)}</span></div>
         <div style={{height:5,background:C.line,borderRadius:8,margin:'8px 0 16px'}}><div style={{height:5,background:C.blue,borderRadius:8,width:`${stage/3*100}%`}}/></div>
+        <div style={{color:C.blue,fontSize:12,fontWeight:700,marginBottom:5}}>{q.options?'MULTIPLE CHOICE · SELECT ONE':'NUMERICAL ANSWER'}</div>
         <h3 style={heading}>{q.prompt}</h3>
         {q.options ? <div role="group" aria-label="Answer choices">{q.options.map((opt,i)=><label key={i} style={{display:'flex',alignItems:'center',gap:8,padding:11,border:`1px solid ${choice===i?C.blue:C.line}`,background:choice===i?C.pale:C.paper,borderRadius:8,marginTop:8,cursor:locked?'default':'pointer'}}><input type="radio" name="practice-choice" checked={choice===i} disabled={locked} onChange={()=>{setChoice(i);setStatus('');}}/><PracticeOption lesson={lesson} stage={stage} s={s} index={i} fallback={opt}/></label>)}</div> : <>
-          <p style={{fontSize:13,color:C.muted}}>Enter numbers in the units shown (negative values and decimals are allowed); answers within 0.01 are accepted.</p>
-          {q.fields.map((f,i)=><label key={i} style={{display:'block',marginTop:10,fontSize:14}}>{f.label}<input aria-label={f.label} type="text" inputMode="decimal" autoComplete="off" spellCheck={false} disabled={locked} value={answers[i]??''} onChange={e=>{const draft=e.target.value.replace(/−/g, '-');setAnswers(a=>({...a,[i]:draft}));setStatus('');}} style={{...field,marginTop:5}} /></label>)}
+          <p style={{fontSize:13,color:C.muted}}>Enter numbers only, in the units shown. Round final answers to 3 decimal places (e.g., 2.727). Keep full precision in intermediate calculations. Equivalent values such as 8 and 8.000 are accepted, as are more precise values that round to the same answer.</p>
+          {q.fields.map((f,i)=><label key={i} style={{display:'block',marginTop:10,fontSize:14}}>{f.label}<input aria-label={f.label} type="text" inputMode="decimal" placeholder="e.g. 2.727" autoComplete="off" spellCheck={false} disabled={locked} value={answers[i]??''} onChange={e=>{const draft=e.target.value.replace(/−/g, '-');setAnswers(a=>({...a,[i]:draft}));setStatus('');}} style={{...field,marginTop:5}} /></label>)}
         </>}
         <div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:14}}><Button primary disabled={!filled||locked} onClick={check}>Check answer</Button><Button onClick={()=>setHint(h=>!h)}>{hint?'Hide hint':'Get a hint'}</Button><Button disabled={locked} onClick={()=>setStatus('revealed')}>Reveal answer</Button></div>
         {hint && <div style={{background:'#fff5de',padding:12,borderRadius:8,color:'#74430e',lineHeight:1.5,marginTop:12}}><strong>Hint:</strong> <PracticeHint lesson={lesson} stage={stage} q={q}/></div>}
         {status && <div role="status" style={{marginTop:12,padding:12,borderRadius:8,background:status==='incorrect'?'#fff1ef':'#e9f7ee',color:status==='incorrect'?C.red:C.green}}>
-          {status==='incorrect' ? <><strong>Not quite. Try again.</strong><div style={{marginTop:4}}>Check your equation, reference direction and units. Use the hint to revisit the method.</div></> : <><strong>{status==='correct'?'Correct!':'Solution revealed'}</strong><div style={{marginTop:6}}>{q.options?<PracticeOption lesson={lesson} stage={stage} s={s} index={q.correct} fallback={q.options[q.correct]}/>:q.fields.map(f=>`${f.label}: ${fmt(f.value)}`).join(' · ')}</div><PracticeExplanation lesson={lesson} stage={stage} s={s} q={q}/></>}
+          {status==='incorrect' ? <><strong>Not quite. Try again.</strong><div style={{marginTop:4}}>{q.options?'Review the circuit and reference direction. Use the hint if needed.':'Check your calculation, sign, units and rounding to 3 decimal places. Use the hint if needed.'}</div></> : <><strong>{status==='correct'?'Correct!':'Solution revealed'}</strong><div style={{marginTop:6}}>{q.options?<PracticeOption lesson={lesson} stage={stage} s={s} index={q.correct} fallback={q.options[q.correct]}/>:q.fields.map(f=>`${f.label}: ${answerDisplay(f.value)}`).join(' · ')}</div><PracticeExplanation lesson={lesson} stage={stage} s={s} q={q}/></>}
         </div>}
         {locked && <div style={{marginTop:12}}><Button primary disabled={saveState==='saving'} onClick={advance}>{stage!==2?'Next question':saveState==='saving'?'Saving…':saveState==='error'?'Retry saving':'Finish practice'}</Button></div>}
         {saveState==='error' && <p role="alert" style={{color:C.red}}>Could not confirm the cloud save. Retry before leaving this practice; the same record will not be counted twice.</p>}
@@ -424,18 +435,28 @@ function advancedQuestion(lesson,s,stage) {
   const a=fmt(s.a),b=fmt(s.b);
   const numeric=(prompt,fields,hint,why)=>({prompt,fields:fields.map(([label,value])=>({label,value})),hint,why});
   if(lesson==='supernode') {
-    if(stage===0)return {prompt:'Which equation describes the voltage source polarity?',options:[`V₁ − V₂ = ${fmt(s.v)} V`,`V₂ − V₁ = ${fmt(s.v)} V`,`V₁ + V₂ = ${fmt(s.v)} V`],correct:1,hint:'Voltage is positive terminal minus negative terminal.',why:'The positive terminal is at V₂ and the negative terminal is at V₁.'};
+    if(stage===0)return {prompt:'Which equation describes the voltage source polarity?',options:[`V₁ − V₂ = ${fmt(s.v)} V`,`V₂ − V₁ = ${fmt(s.v)} V`,`V₁ + V₂ = ${fmt(s.v)} V`,`V₂ − V₁ = 0 V`],correct:1,hint:'Voltage is positive terminal minus negative terminal.',why:'The positive terminal is at V₂ and the negative terminal is at V₁.'};
     if(stage===1)return numeric('Find both node voltages.',[['V₁ (V)',s.v1],['V₂ (V)',s.v2]],'Use KCL for the entire boundary, plus the voltage-source constraint.','Substitute V₂ = V₁ + Vs and solve.');
     return numeric('Find both resistor currents, positive toward ground.',[['IR1 (A)',s.out1],['IR2 (A)',s.out2]],'Divide each signed node voltage by its own resistance.','The sum of the two outgoing currents is zero.');
   }
   if(lesson==='supermesh') {
-    if(stage===0)return {prompt:'Which constraint matches the downward current source?',options:[`I₁ + I₂ = ${fmt(s.j)} A`,`I₂ − I₁ = ${fmt(s.j)} A`,`I₁ − I₂ = ${fmt(s.j)} A`],correct:2,hint:'Clockwise I₁ is downward on the common branch.',why:'The two clockwise mesh currents oppose each other in the shared branch.'};
+    if(stage===0)return {prompt:'Which constraint matches the downward current source?',options:[`I₁ + I₂ = ${fmt(s.j)} A`,`I₂ − I₁ = ${fmt(s.j)} A`,`I₁ − I₂ = ${fmt(s.j)} A`,`I₁ − I₂ = 0 A`],correct:2,hint:'Clockwise I₁ is downward on the common branch.',why:'The two clockwise mesh currents oppose each other in the shared branch.'};
     if(stage===1)return numeric('Find both clockwise mesh currents.',[['I₁ (A)',s.i1],['I₂ (A)',s.i2]],`Use ${a}I₁ + ${b}I₂ = ${fmt(s.v)} and the current constraint.`, 'Substitute the current constraint into the outer-loop KVL equation.');
     return numeric('Find the actual downward shared-branch current.',[['Ishared (A)',s.j]],'Subtract I₂ from I₁.','The current source fixes this branch current.');
   }
   const th=lesson==='thevenin';
-  if(stage===0)return numeric(th?'Remove RL. Find the open-circuit voltage Vₜₕ.':'Remove RL and short a–b in the ideal model. Find Iₙ from a to b.',[[th?'Vₜₕ (V)':'Iₙ (A)',th?s.vt:s.isc]],th?'Use the unloaded voltage divider.':'The short bypasses R₂; apply Ohm’s law to R₁.',th?'The open-circuit voltage is the voltage across R₂.':'The short-circuit current is the source voltage divided by R₁.');
-  if(stage===1)return numeric('Find the equivalent resistance looking into a–b, with the load disconnected.',[[th?'Rₜₕ (Ω)':'Rₙ (Ω)',s.rt]],'Replace the independent voltage source with a short. R₁ and R₂ now connect across the same terminals.','The two resistances combine in parallel.');
+  if(stage===0)return th ? {
+    prompt:'With RL removed, which procedure finds the Thevenin voltage Vₜₕ?',
+    options:['Short terminals a and b and measure the short-circuit current.','Turn off the independent source and measure the equivalent resistance.','Keep the independent source active and find the open-circuit voltage from a to b.','Reconnect RL and find the loaded terminal voltage.'], correct:2,
+    hint:'Think about the definition of the voltage source in the Thevenin equivalent, before a load is connected.',
+    why:'Thevenin voltage is the open-circuit terminal voltage, with the original independent source active.'
+  } : {
+    prompt:'With RL removed, which procedure finds the Norton current Iₙ in the ideal circuit model?',
+    options:['Keep the independent source active, short a–b, and find the current through the short from a to b.','Keep a–b open and find the terminal voltage.','Turn off the independent source and find the equivalent resistance.','Reconnect RL and find the current through the load.'], correct:0,
+    hint:'Think about the terminal condition used to define the current source in the Norton equivalent.',
+    why:'Norton current is the short-circuit current with the original independent source active. This is an ideal circuit analysis procedure.'
+  };
+  if(stage===1)return numeric(th?'With RL disconnected, find Vₜₕ and Rₜₕ.':'With RL disconnected, find Iₙ (from a to b through an ideal short) and Rₙ.',[[th?'Vₜₕ (V)':'Iₙ (A)',th?s.vt:s.isc],[th?'Rₜₕ (Ω)':'Rₙ (Ω)',s.rt]],th?'Use the unloaded voltage divider for Vₜₕ. Then turn off the voltage source to find the parallel resistance.':'The ideal short bypasses R₂ for Iₙ. Remove the short and turn off the voltage source to find the parallel resistance.',th?'Find the open-circuit voltage first, then calculate the equivalent parallel resistance.':'Find the short-circuit current first, then calculate the equivalent parallel resistance.');
   return numeric('Reconnect RL. Find the load current from a to b and the load voltage.',[['IL (A)',s.il],['VL (V)',s.vl]],th?'Use the series resistance Rₜₕ + RL.':'Use current division between Rₙ and RL.','Both equivalents predict the same current and voltage for the same load.');
 }
 
@@ -482,7 +503,29 @@ async function fetchRecords() {
   } while(cursor);
   return records;
 }
-function Dashboard({results,records,loadState,onRefresh,onLesson}) {
+function PrivacySettings({onDelete, busy}) {
+  const [confirm,setConfirm]=useState(false);
+  const [message,setMessage]=useState('');
+  const [error,setError]=useState(false);
+  async function remove() {
+    setMessage(''); setError(false);
+    try { await onDelete(); setConfirm(false); setMessage('Your saved learning data has been deleted from this installation.'); }
+    catch { setError(true); setMessage('Deletion could not be confirmed. Please retry. If it was interrupted, the scheduled cleanup will also retry.'); }
+  }
+  return <section aria-label="Privacy settings" style={{...card,marginTop:16}}>
+    <h3 style={heading}>Privacy Settings</h3>
+    <p style={{color:C.muted}}>Your saved scores and learning history are stored in Atlassian Forge. The app also stores your Atlassian account ID for privacy reporting.</p>
+    <p><a href="https://gist.github.com/uwuuuu121/bd13afde120739c54d34b20647457a09" target="_blank" rel="noreferrer" style={{color:C.blue}}>View privacy policy</a></p>
+    <h4 style={{marginBottom:4}}>Delete my learning data</h4>
+    <p style={{color:C.muted}}>Remove all saved circuits, scores and learning history for your account in this installation. This cannot be undone. Close other Circuit Tutor tabs before continuing.</p>
+    {confirm ? <div style={{background:'#fff1ef',padding:12,borderRadius:8}}>
+      <strong style={{color:C.red}}>Permanently delete your learning history?</strong>
+      <div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:10}}><Button disabled={busy} onClick={()=>setConfirm(false)}>Cancel</Button><button type="button" disabled={busy} onClick={remove} style={{background:C.red,color:'#fff',border:0,borderRadius:7,padding:'10px 14px',fontWeight:700,cursor:busy?'wait':'pointer'}}>{busy?'Deleting…':'Confirm deletion'}</button></div>
+    </div>:<button type="button" disabled={busy} onClick={()=>{setConfirm(true);setMessage('');}} style={{background:C.paper,color:C.red,border:`1px solid ${C.red}`,borderRadius:7,padding:'10px 14px',fontWeight:700,cursor:'pointer'}}>Delete my learning data</button>}
+    {message&&<p role={error?'alert':'status'} style={{color:error?C.red:C.green}}>{message}</p>}
+  </section>;
+}
+function Dashboard({results,records,loadState,onRefresh,onLesson,onDelete,deleting}) {
   const stats=Object.values(results);
   const total=stats.reduce((n,p)=>n+p.completed,0);
   const solved=stats.reduce((n,p)=>n+p.solved,0);
@@ -492,7 +535,7 @@ function Dashboard({results,records,loadState,onRefresh,onLesson}) {
   const tiles=[['Chapters mastered',percent(mastered,6)],['Completed circuits',total],['First-check success',percent(firstTry,total*3)]];
   const overallScore=total ? solved/(total*3)*100 : null;
   return <section aria-label="Learning dashboard" style={{...card,marginTop:14}}>
-    <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:10,flexWrap:'wrap'}}><div><h2 style={{fontSize:23,margin:'0 0 4px'}}>Your Learning Progress</h2><div style={{color:C.muted}}>Personal record · Atlassian cloud storage</div></div><Button disabled={loadState==='loading'} onClick={onRefresh}>{loadState==='loading'?'Loading…':'Refresh progress'}</Button></div>
+    <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:10,flexWrap:'wrap'}}><div><h2 style={{fontSize:23,margin:'0 0 4px'}}>Your Learning Progress</h2><div style={{color:C.muted}}>Personal record · Atlassian cloud storage</div></div><Button disabled={loadState==='loading'||deleting} onClick={onRefresh}>{loadState==='loading'?'Loading…':'Refresh progress'}</Button></div>
     {loadState==='error' && <p role="alert" style={{color:C.red}}>Cloud history could not be loaded. The numbers below may be incomplete. Refresh to retry.</p>}
     {loadState==='loading' && <p role="status" style={{color:C.muted}}>Loading saved practice records…</p>}
     <div style={{...card,background:C.pale,marginTop:16,display:'flex',alignItems:'center',justifyContent:'center',gap:24,flexWrap:'wrap',padding:20}}>
@@ -514,10 +557,11 @@ function Dashboard({results,records,loadState,onRefresh,onLesson}) {
         <div style={{fontSize:12,color:C.muted,marginTop:4}}>{p.best===3?'Mastered':p.completed?'In progress':'Not started'} · Circuits: {p.completed}</div>
         <div style={{fontSize:12,color:C.muted,marginTop:3}}>First-check success: {percent(p.firstTry,p.completed*3)}</div>
       </div>
-      <Button onClick={()=>onLesson(key)}>{p.completed?'Practice again':'Start practice'}</Button>
+      <Button disabled={deleting} onClick={()=>onLesson(key)}>{p.completed?'Practice again':'Start practice'}</Button>
     </div>;})}
     <h3 style={{...heading,marginTop:18}}>Recent practice</h3>
     {!recent.length?<p style={{color:C.muted}}>No saved practice records to display yet. Complete a practice circuit to begin.</p>:recent.map(r=><div key={r.id} style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:10,flexWrap:'wrap',padding:'9px 0',borderBottom:`1px solid ${C.line}`}}><div><strong>{lessons[r.lesson].title}</strong><div style={{color:C.muted,fontSize:12}}>{new Date(r.savedAt).toLocaleString()}</div></div><span style={{color:r.solved===3?C.green:C.muted}}>{percent(r.solved,3)} · First check: {percent(r.firstTry,3)}</span></div>)}
+    <PrivacySettings onDelete={onDelete} busy={deleting||loadState==='loading'}/>
   </section>;
 }
 
@@ -528,24 +572,41 @@ function App() {
   const [records,setRecords] = useState({});
   const [loadState,setLoadState] = useState('loading');
   const [saving,setSaving] = useState(false);
+  const [deleting,setDeleting] = useState(false);
+  const revision=useRef(0);
+  const deletionLock=useRef(false);
   const results=summarize(records);
   const info = lessons[lesson];
   const progress = results[lesson];
   const refresh = useCallback(async () => {
+    if(deletionLock.current) return;
+    const request=++revision.current;
     setLoadState('loading');
     try {
       const loaded=await fetchRecords();
-      // Merge so an eventually consistent query cannot hide a just-saved circuit.
-      setRecords(old=>({...old,...loaded})); setLoadState('ready');
-    } catch (error) { setLoadState('error'); }
+      if(request!==revision.current) return;
+      setRecords(loaded); setLoadState('ready');
+    } catch (error) { if(request===revision.current) setLoadState('error'); }
   }, []);
   useEffect(()=>{ refresh(); },[refresh]); // Initial cloud load, independent of lesson navigation.
   async function saveCompletion(data) {
     setSaving(true);
+    ++revision.current;
     try {
       const saved=await invoke('saveProgress',{...data,lesson});
       setRecords(old=>({...old,[saved.id]:saved}));
+      await refresh();
     } finally { setSaving(false); }
+  }
+  async function deleteLearningData() {
+    if(deletionLock.current||saving) throw new Error('Another operation is in progress.');
+    deletionLock.current=true; ++revision.current; setDeleting(true);
+    try {
+      const response=await invoke('deleteMyLearningData',{confirmation:'DELETE'});
+      if(response?.deleted!==true) throw new Error('Deletion not confirmed.');
+      setRecords({}); setLoadState('ready');
+    } catch(error) { setLoadState('error'); throw error; }
+    finally { deletionLock.current=false; setDeleting(false); }
   }
   const selectLesson=key=>{setLesson(key);setMode('learn');};
   return <main style={{fontFamily:'Arial, sans-serif',fontSize:14,lineHeight:1.45,color:C.ink,background:'#f2f5fa',padding:16,borderRadius:12,boxSizing:'border-box',maxWidth:1100,margin:'0 auto'}}>
@@ -554,12 +615,12 @@ function App() {
       <h1 style={{fontSize:28,margin:'5px 0',color:'#fff'}}>Circuit Tutor</h1>
       <div style={{color:'#dce8ff'}}>Understand the circuit. Not just the answer.</div>
     </header>
-    <nav aria-label="Lessons" style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(145px,1fr))',gap:8,margin:'14px 0'}}>{Object.entries(lessons).map(([key,item],i)=><Button key={key} disabled={saving} active={mode!=='dashboard'&&lesson===key} onClick={()=>selectLesson(key)}>{String(i+1).padStart(2,'0')} · {item.title}</Button>)}<Button disabled={saving} active={mode==='dashboard'} onClick={()=>setMode('dashboard')}>Learning Dashboard</Button></nav>
-    {mode==='dashboard'? <Dashboard results={results} records={records} loadState={loadState} onRefresh={refresh} onLesson={key=>{setLesson(key);setMode('practice');}}/> : <>
+    <nav aria-label="Lessons" style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(145px,1fr))',gap:8,margin:'14px 0'}}>{Object.entries(lessons).map(([key,item],i)=><Button key={key} disabled={saving||deleting} active={mode!=='dashboard'&&lesson===key} onClick={()=>selectLesson(key)}>{String(i+1).padStart(2,'0')} · {item.title}</Button>)}<Button disabled={saving||deleting} active={mode==='dashboard'} onClick={()=>setMode('dashboard')}>Learning Dashboard</Button></nav>
+    {mode==='dashboard'? <Dashboard results={results} records={records} loadState={loadState} onRefresh={refresh} onDelete={deleteLearningData} deleting={deleting} onLesson={key=>{setLesson(key);setMode('practice');}}/> : <>
       <div style={{...card,marginBottom:14}}>
         <span style={{fontSize:12,fontWeight:700,color:C.blue}}>{info.law}</span>
         <h2 style={{fontSize:23,margin:'3px 0'}}>{info.title}</h2><p style={{margin:'0 0 12px',color:C.muted}}>{info.description}</p>
-        <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><Button disabled={saving} active={mode==='learn'} onClick={()=>setMode('learn')}>Learning Mode</Button><Button disabled={saving} active={mode==='practice'} onClick={()=>setMode('practice')}>Practice Mode</Button></div>
+        <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><Button disabled={saving||deleting} active={mode==='learn'} onClick={()=>setMode('learn')}>Learning Mode</Button><Button disabled={saving||deleting} active={mode==='practice'} onClick={()=>setMode('practice')}>Practice Mode</Button></div>
       </div>
       {mode==='learn' ? <Learning key={lesson} lesson={lesson} p={params[lesson]} onChange={(k,v)=>setParams(old=>({...old,[lesson]:{...old[lesson],[k]:v}}))}/> : <Practice key={lesson} lesson={lesson} onComplete={saveCompletion} onDashboard={()=>setMode('dashboard')}/>}
       <footer style={{...card,marginTop:14,fontSize:13,color:C.muted}}><strong style={{color:C.ink}}>Saved progress · {info.title}</strong><div style={{marginTop:4}}>{loadState==='loading'?'Loading…':`Completed circuits: ${progress.completed} · Average score: ${percent(progress.solved,progress.completed*3)}`}</div>{loadState==='error'&&<div role="alert" style={{color:C.red}}>History unavailable; open Dashboard to retry.</div>}<div style={{fontSize:12,marginTop:4}}>Finished circuits are saved to your Atlassian account in this installation. Unfinished practice is not saved.</div></footer>
@@ -568,4 +629,3 @@ function App() {
 }
 
 export default App;
-

@@ -1,4 +1,8 @@
 modules:
+  scheduledTrigger:
+    - key: ct-privacy-sweep
+      function: ct-privacy-handler
+      interval: hour
   confluence:globalPage:
     - key: circuit-tutor-global
       resource: main
@@ -14,6 +18,9 @@ modules:
       title: circuit-tutor
       description: Inserts Hello world!
   function:
+    - key: ct-privacy-handler
+      handler: index.reportLearningPrivacy
+      timeoutSeconds: 180
     - key: resolver
       handler: index.handler
 resources:
@@ -29,3 +36,4 @@ app:
 permissions:
   scopes:
     - storage:app
+    - report:personal-data
