@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke } from '@forge/bridge';
 
-// Circuit Tutor V4.7 — self-contained Forge Custom UI front end.
+// Circuit Tutor V4.8 — self-contained Forge Custom UI front end.
 // Circuit calculations stay local. Completed practice summaries are saved via Forge KVS.
 const C = { ink: '#172b4d', muted: '#52627a', blue: '#1559b7', pale: '#edf4ff', line: '#d5deeb', green: '#176b46', red: '#ae332c', gold: '#9a570c', paper: '#ffffff' };
 const card = { background: C.paper, border: `1px solid ${C.line}`, borderRadius: 12, padding: 16, minWidth: 0, boxSizing: 'border-box' };
@@ -166,7 +166,7 @@ function StepCard({ step, index }) {
   </div>;
 }
 
-function Learning({ lesson, p, onChange }) {
+function Learning({ lesson, p, onChange, onReset }) {
   const [step, setStep] = useState(0);
   const [showAll, setShowAll] = useState(false);
   const goTo = n => { setShowAll(false); setStep(Math.max(0, Math.min(3, n))); };
@@ -178,7 +178,7 @@ function Learning({ lesson, p, onChange }) {
       <div style={{ ...card, flex: '1 1 175px' }}>
         <h3 style={heading}>Circuit parameters</h3>
         {fields.map(([key,label]) => <label key={key} style={{ display: 'block', color: C.muted, fontSize: 13, marginTop: 12 }}>{label}<input aria-label={label} type="text" inputMode="decimal" autoComplete="off" spellCheck={false} value={p[key]} onChange={e => { onChange(key, e.target.value.replace(/−/g, '-')); goTo(0); }} style={{ ...field, marginTop: 4 }} /></label>)}
-        <div style={{ marginTop: 12 }}><Button onClick={() => { Object.entries(initial[lesson]).forEach(([k,v]) => onChange(k,v)); goTo(0); }}>Reset values</Button></div>
+        <div style={{ marginTop: 12 }}><Button onClick={() => { onReset(makeProblem(lesson, p)); goTo(0); }}>Randomize values</Button><div style={{fontSize:12,color:C.muted,marginTop:6}}>Generate a new set of manageable circuit values.</div></div>
       </div>
     </div>
     {s ? <div style={{ marginTop: 16 }}>
@@ -192,12 +192,39 @@ function Learning({ lesson, p, onChange }) {
   </>;
 }
 
-function makeProblem(lesson) {
-  const p = { v: String(rand(6,24)), r1: String(rand(2,9)), r2: String(rand(2,9)) };
-  if (lesson === 'mesh') p.r3 = String(rand(2,9));
-  if (lesson === 'supermesh') p.j = String(rand(1,4));
-  if (isEquivalent(lesson)) p.rl = String(rand(2,12));
+// Small, positive, classroom-friendly source and resistance values.
+const voltagePool = [6,8,9,10,12,15,18,20,24];
+const resistorPool = [2,3,4,5,6,8,10,12];
+const loadPool = [4,5,6,8,10,12];
+const currentPool = [0.5,1,1.5,2];
+const pickValue = pool => String(pool[rand(0,pool.length-1)]);
+function makeProblem(lesson, previous) {
+  const p = { v: pickValue(voltagePool), r1: pickValue(resistorPool), r2: pickValue(resistorPool) };
+  if (lesson === 'mesh') p.r3 = pickValue(resistorPool);
+  if (lesson === 'supermesh') p.j = pickValue(currentPool);
+  if (isEquivalent(lesson)) p.rl = pickValue(loadPool);
+  // A new circuit must differ in at least one parameter, even if random picks repeat.
+  if (previous && Object.keys(p).every(k => Number(p[k]) === Number(previous[k]))) {
+    p.v = pickValue(voltagePool.filter(v => v !== Number(previous.v)));
+  }
   return p;
+}
+
+// Shuffle original option IDs once per circuit, never on a render or answer check.
+// Keeping IDs (rather than displayed positions) preserves the correct formula and score.
+function shuffleChoices(previous, correct) {
+  const order = [0,1,2,3];
+  for (let i=order.length-1;i>0;i--) {
+    const j=rand(0,i);
+    [order[i],order[j]]=[order[j],order[i]];
+  }
+  if (previous && order.indexOf(correct) === previous.indexOf(correct)) {
+    const from=order.indexOf(correct);
+    const to=rand(1,3);
+    const target=(from+to)%4;
+    [order[from],order[target]]=[order[target],order[from]];
+  }
+  return order;
 }
 
 function questionFor(lesson, s, stage) {
@@ -259,6 +286,7 @@ function PracticeHint({ lesson, stage, q }) {
 
 function Practice({ lesson, onComplete, onDashboard }) {
   const [p,setP] = useState(() => makeProblem(lesson));
+  const [optionOrder,setOptionOrder] = useState(() => shuffleChoices());
   const [stage,setStage] = useState(0);
   const [choice,setChoice] = useState(-1);
   const [answers,setAnswers] = useState({});
@@ -306,7 +334,10 @@ function Practice({ lesson, onComplete, onDashboard }) {
     if (saveLock.current) return;
     completionId.current=null;
     setSaveState('idle'); setFirstTry(0);
-    setP(old => { let next; do { next=makeProblem(lesson); } while (JSON.stringify(old)===JSON.stringify(next)); return next; });
+    const next=makeProblem(lesson,p);
+    setP(next);
+    const correct=questionFor(lesson,solve(lesson,next),0).correct;
+    setOptionOrder(shuffleChoices(optionOrder,correct));
     setStage(0); setIndependent(0); setFinished(false); resetAnswer();
   }
   return <>
@@ -329,7 +360,7 @@ function Practice({ lesson, onComplete, onDashboard }) {
         <div style={{height:5,background:C.line,borderRadius:8,margin:'8px 0 16px'}}><div style={{height:5,background:C.blue,borderRadius:8,width:`${stage/3*100}%`}}/></div>
         <div style={{color:C.blue,fontSize:12,fontWeight:700,marginBottom:5}}>{q.options?'MULTIPLE CHOICE · SELECT ONE':'NUMERICAL ANSWER'}</div>
         <h3 style={heading}>{q.prompt}</h3>
-        {q.options ? <div role="group" aria-label="Answer choices">{q.options.map((opt,i)=><label key={i} style={{display:'flex',alignItems:'center',gap:8,padding:11,border:`1px solid ${choice===i?C.blue:C.line}`,background:choice===i?C.pale:C.paper,borderRadius:8,marginTop:8,cursor:locked?'default':'pointer'}}><input type="radio" name="practice-choice" checked={choice===i} disabled={locked} onChange={()=>{setChoice(i);setStatus('');}}/><PracticeOption lesson={lesson} stage={stage} s={s} index={i} fallback={opt}/></label>)}</div> : <>
+        {q.options ? <div role="group" aria-label="Answer choices">{optionOrder.map(i=><label key={i} style={{display:'flex',alignItems:'center',gap:8,padding:11,border:`1px solid ${choice===i?C.blue:C.line}`,background:choice===i?C.pale:C.paper,borderRadius:8,marginTop:8,cursor:locked?'default':'pointer'}}><input type="radio" name="practice-choice" checked={choice===i} disabled={locked} onChange={()=>{setChoice(i);setStatus('');}}/><PracticeOption lesson={lesson} stage={stage} s={s} index={i} fallback={q.options[i]}/></label>)}</div> : <>
           <p style={{fontSize:13,color:C.muted}}>Enter numbers only, in the units shown. Round final answers to 3 decimal places (e.g., 2.727). Keep full precision in intermediate calculations. Equivalent values such as 8 and 8.000 are accepted, as are more precise values that round to the same answer.</p>
           {q.fields.map((f,i)=><label key={i} style={{display:'block',marginTop:10,fontSize:14}}>{f.label}<input aria-label={f.label} type="text" inputMode="decimal" placeholder="e.g. 2.727" autoComplete="off" spellCheck={false} disabled={locked} value={answers[i]??''} onChange={e=>{const draft=e.target.value.replace(/−/g, '-');setAnswers(a=>({...a,[i]:draft}));setStatus('');}} style={{...field,marginTop:5}} /></label>)}
         </>}
@@ -622,7 +653,7 @@ function App() {
         <h2 style={{fontSize:23,margin:'3px 0'}}>{info.title}</h2><p style={{margin:'0 0 12px',color:C.muted}}>{info.description}</p>
         <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><Button disabled={saving||deleting} active={mode==='learn'} onClick={()=>setMode('learn')}>Learning Mode</Button><Button disabled={saving||deleting} active={mode==='practice'} onClick={()=>setMode('practice')}>Practice Mode</Button></div>
       </div>
-      {mode==='learn' ? <Learning key={lesson} lesson={lesson} p={params[lesson]} onChange={(k,v)=>setParams(old=>({...old,[lesson]:{...old[lesson],[k]:v}}))}/> : <Practice key={lesson} lesson={lesson} onComplete={saveCompletion} onDashboard={()=>setMode('dashboard')}/>}
+      {mode==='learn' ? <Learning key={lesson} lesson={lesson} p={params[lesson]} onChange={(k,v)=>setParams(old=>({...old,[lesson]:{...old[lesson],[k]:v}}))} onReset={next=>setParams(old=>({...old,[lesson]:next}))}/> : <Practice key={lesson} lesson={lesson} onComplete={saveCompletion} onDashboard={()=>setMode('dashboard')}/>}
       <footer style={{...card,marginTop:14,fontSize:13,color:C.muted}}><strong style={{color:C.ink}}>Saved progress · {info.title}</strong><div style={{marginTop:4}}>{loadState==='loading'?'Loading…':`Completed circuits: ${progress.completed} · Average score: ${percent(progress.solved,progress.completed*3)}`}</div>{loadState==='error'&&<div role="alert" style={{color:C.red}}>History unavailable; open Dashboard to retry.</div>}<div style={{fontSize:12,marginTop:4}}>Finished circuits are saved to your Atlassian account in this installation. Unfinished practice is not saved.</div></footer>
     </>}
   </main>;
